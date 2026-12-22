@@ -1,0 +1,15 @@
+{
+  "name": "stella-sora-recruitment",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "dev": "node server.mjs",
+    "start:web": "PUBLIC_DIR=dist node server.mjs",
+    "build:web": "python3 tools/build_web.py",
+    "build:web:nocutscene": "python3 tools/build_web.py --no-cutscene",
+    "build:web:pools": "python3 tools/build_web.py --list-pools",
+    "test": "node --test --test-isolation=none tests/recruit.test.cjs tests/serve.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "test:perf": "node tests/startup-performance.mjs && node tests/cover-performance.mjs"
+  }
+}

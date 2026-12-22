@@ -1,0 +1,88 @@
+{
+  "outDir": "dist",
+  "pools": {
+    "include": [
+      10121,
+      11114,
+      10161,
+      20121,
+      21114,
+      20161,
+      10166,
+      11130,
+      20166,
+      21130
+    ],
+    "exclude": [
+      1001
+    ],
+    "pruneUnusedAssets": true
+  },
+  "travelers": {
+    "atlasMaxEdge": 1024,
+    "atlasQuality": 85,
+    "idleCompression": "br"
+  },
+  "media": {
+    "cutscene": false,
+    "maxWidth": 1920,
+    "crf": 24,
+    "maxBitrate": "2500k",
+    "audioBitrate": "128k"
+  },
+  "images": {
+    "webpMethod": 6,
+    "avif": {
+      "enabled": true,
+      "speed": 6,
+      "minSavingRatio": 0.05,
+      "defaultQuality": 78,
+      "defaultAlphaQuality": 90,
+      "atlasQuality": 78,
+      "atlasAlphaQuality": 90,
+      "figureQuality": 78,
+      "backdropQuality": 78
+    },
+    "maxEdge": 960,
+    "artQuality": 80,
+    "detailsMaxEdge": 960,
+    "detailsQuality": 80,
+    "backdropMaxEdge": 1280,
+    "backdropQuality": 78,
+    "coverMaxEdge": 1280,
+    "coverQuality": 80,
+    "motionMaxEdge": 1280,
+    "motionQuality": 84,
+    "figureMaxEdge": 1024,
+    "figureQuality": 75,
+    "discMaxEdge": null,
+    "discQuality": 82,
+    "iconRules": {
+      "outfit": 256,
+      "outfit_b": 192,
+      "outfit_gacha": null,
+      "head_gc": null,
+      "head_s": 160,
+      "item": 160
+    },
+    "uiQuality": 82,
+    "uiLargeMaxEdge": 1280,
+    "uiLargeQuality": 82,
+    "alphaQuality": 90,
+    "lazyFigure": true
+  },
+  "audio": {
+    "reencode": true,
+    "bgmBitrate": "64k",
+    "sfxBitrate": "56k",
+    "voiceBitrate": "40k",
+    "voiceMono": true,
+    "voiceSampleRate": 24000
+  },
+  "bundle": true,
+  "dedupe": true,
+  "precompress": [
+    "br",
+    "gz"
+  ]
+}
