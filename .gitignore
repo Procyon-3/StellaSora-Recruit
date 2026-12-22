@@ -4,6 +4,7 @@
 
 # 构建产物与缓存
 dist/
+release/
 .build-cache/
 
 # 打包归档

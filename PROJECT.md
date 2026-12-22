@@ -15,14 +15,18 @@
 | 路径 | 说明 |
 | --- | --- |
 | `public/` | 前端纯代码层（页面、样式、逻辑模块与数据无关的通用效果参数） |
-| `assets/` | 内容与资产包目录（已被 `.gitignore` 排除，不纳入代码仓库） |
+| `assets/` | 内容与资产包目录（已被 `.gitignore` 排除，不纳入代码仓库；可选包含 `manifest.json` 版本清单） |
 | `assets/data/` | 随资产包分发的卡池、角色、秘纹、音频映射等数据文件 |
-| `server.mjs` | 本地开发与产物预览服务；预览 `public/` 时自动挂载 `assets/` 与 `assets/data/` |
+| `server.mjs` | 本地开发与产物预览服务；预览 `public/` 时自动挂载 `assets/` 与 `assets/data/`，并校验 `manifest.json` 结构版本 |
 | `tools/build_web.py` | 发布构建脚本（合并 `public/` 与 `assets/`，按配置筛选卡池、裁剪资源、打包与预压缩） |
+| `tools/check_repo.py` | 发布前检查脚本（校验代码规范、资产引用完整性、清单版本与字体字形覆盖） |
+| `tools/package_release.py` | Release 归档打包脚本（生成代码包、可选资产包、`SHA256SUMS.txt` 与发布说明模板） |
 | `web-build.config.json` | 发布构建配置（输出目录、包含/排除卡池、图片与音视频参数） |
 | `tests/` | 单元测试、浏览器流程测试与性能测试脚本 |
 | `docs/` | README 预览截图 |
+| `CHANGELOG.md` | 代码版本与资产包兼容性更新记录 |
 | `dist/` | 发布构建输出的独立静态目录（构建时自动重建，不纳入版本控制） |
+| `release/` | 打包脚本生成的临时发行归档目录（不纳入版本控制） |
 
 ## 模块划分
 
@@ -78,7 +82,24 @@ npm run build:web:pools
 
 # 预览 dist/ 构建产物
 npm run start:web
+
+# 发布前检查（代码规范、资产引用、manifest 版本与字体字形；仅查代码可加 -- --code-only）
+npm run check
+
+# 同步本地 assets/manifest.json（更新卡池后执行）
+npm run release:pack -- --sync-manifest
+
+# 打包代码归档到 release/（仅更新代码时）
+npm run release:pack
+
+# 同时打包代码归档与资产包归档到 release/（包含新卡池/素材时）
+npm run release:pack -- --with-assets
 ```
+
+### 版本与资产包契约
+
+- `package.json` 中的 `version` 表示模拟器代码版本，`assetsSchemaVersion` 表示代码要求的资产包结构版本。
+- 资产包中的 `assets/manifest.json` 记录 `schemaVersion`、`assetsVersion`、`poolCount` 与生成时间；当 `schemaVersion` 不变时，仅更新代码无需重新分发完整资产包。
 
 `tools/build_web.py` 在缺少可选依赖时会输出提示并降级继续构建：
 

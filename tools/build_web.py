@@ -42,6 +42,20 @@ DATA = ASSETS / "data"
 CACHE_DIR = ROOT / ".build-cache"
 DEFAULT_CONFIG = ROOT / "web-build.config.json"
 
+
+def _load_required_assets_schema() -> int:
+    pkg_path = ROOT / "package.json"
+    if pkg_path.is_file():
+        try:
+            data = json.loads(pkg_path.read_text("utf-8"))
+            return int(data.get("assetsSchemaVersion", 1))
+        except (ValueError, TypeError, OSError):
+            pass
+    return 1
+
+
+REQUIRED_ASSETS_SCHEMA = _load_required_assets_schema()
+
 CORE_CSS = ["style.css", "item-details.css"]
 CORE_JS = [
     "catalog.js",
@@ -170,6 +184,24 @@ def require_assets() -> None:
             file=sys.stderr,
         )
         raise SystemExit(1)
+    manifest_file = ASSETS / "manifest.json"
+    if manifest_file.is_file():
+        try:
+            manifest = json.loads(manifest_file.read_text("utf-8"))
+        except (ValueError, OSError) as exc:
+            print(
+                f"[错误] 资产包清单损坏（{manifest_file} 无法解析为 JSON: {exc}）。请重新解压或更新资产包。",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from exc
+        schema = manifest.get("schemaVersion") if isinstance(manifest, dict) else None
+        if isinstance(schema, bool) or schema != REQUIRED_ASSETS_SCHEMA:
+            print(
+                f"[错误] 资产包结构版本不匹配（当前 schemaVersion={schema!r}，当前代码需要 {REQUIRED_ASSETS_SCHEMA}）。"
+                "请从 Releases 更新对应版本的资产包。",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
 
 
 def list_pools() -> None:
@@ -1489,7 +1521,7 @@ def build(config_path: Path, disable_cutscene_override: bool = False) -> None:
     media_cfg = cfg.get("media")
     if not prune:
         for p in ASSETS.iterdir():
-            if p.name in ("data", "travelers", "media"):
+            if p.name in ("data", "manifest.json", "travelers", "media"):
                 continue
             if p.is_dir():
                 copy_tree(p, dist_assets / p.name)

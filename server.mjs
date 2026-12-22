@@ -1,5 +1,5 @@
 // Static preview with byte ranges for mobile Safari's media player.
-import {createReadStream, existsSync} from "node:fs";
+import {createReadStream, existsSync, readFileSync} from "node:fs";
 import {stat} from "node:fs/promises";
 import http from "node:http";
 import {networkInterfaces} from "node:os";
@@ -12,6 +12,8 @@ const projectRoot = fileURLToPath(new URL("./", import.meta.url));
 const publicRoot = resolve(projectRoot, "public");
 const defaultAssetsRoot = resolve(projectRoot, "assets");
 const defaultRoot = resolve(projectRoot, process.env.PUBLIC_DIR || "public");
+const packageMeta = JSON.parse(readFileSync(resolve(projectRoot, "package.json"), "utf8"));
+export const REQUIRED_ASSETS_SCHEMA = Number(packageMeta.assetsSchemaVersion ?? 1);
 const mime = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -97,6 +99,7 @@ export function createServe(rootDir = defaultRoot, options = {}) {
     ? resolve(options.assetsDir)
     : (root === publicRoot ? defaultAssetsRoot : null);
   const dataRoot = assetsRoot ? resolve(assetsRoot, "data") : null;
+  const manifestPath = assetsRoot ? resolve(assetsRoot, "manifest.json") : null;
   const envCache = process.env.CACHE_ASSETS;
   const cacheAssets = options.cacheAssets ??
       (envCache !== undefined ? envCache === "1" || envCache === "true" : root !== publicRoot);
@@ -111,6 +114,7 @@ export function createServe(rootDir = defaultRoot, options = {}) {
       const candidate = resolve(assetsRoot, pathname.slice("/assets/".length));
       if (!candidate.startsWith(assetsRoot + sep)) return null;
       if (dataRoot && (candidate === dataRoot || candidate.startsWith(dataRoot + sep))) return null;
+      if (manifestPath && candidate === manifestPath) return null;
       const info = await statFile(candidate);
       if (info) return {file: candidate, info};
       return null;
@@ -219,8 +223,22 @@ export function formatListenLog(host, port, rootDir, addresses = lanAddresses())
 export function missingAssetNotice(rootDir = defaultRoot, assetsDir = defaultAssetsRoot) {
   if (resolve(rootDir) !== publicRoot) return null;
   const catalogFile = resolve(assetsDir, "data", "catalog.js");
-  if (existsSync(catalogFile)) return null;
-  return `[提示] 未检测到资产包（缺少 ${catalogFile}）。请从 Releases 下载资产包并解压到 assets/ 目录后再访问。`;
+  if (!existsSync(catalogFile)) {
+    return `[提示] 未检测到资产包（缺少 ${catalogFile}）。请从 Releases 下载资产包并解压到 assets/ 目录后再访问。`;
+  }
+  const manifestFile = resolve(assetsDir, "manifest.json");
+  if (existsSync(manifestFile)) {
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+    } catch {
+      return `[提示] 资产包清单损坏（${manifestFile} 无法解析为 JSON）。请重新解压或从 Releases 更新资产包。`;
+    }
+    if (manifest?.schemaVersion !== REQUIRED_ASSETS_SCHEMA) {
+      return `[提示] 资产包结构版本不匹配（当前 schemaVersion=${manifest?.schemaVersion ?? "未知"}，当前代码需要 ${REQUIRED_ASSETS_SCHEMA}）。请从 Releases 更新对应版本的资产包。`;
+    }
+  }
+  return null;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

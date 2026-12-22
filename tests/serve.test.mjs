@@ -7,7 +7,7 @@ import {finished} from "node:stream/promises";
 import test from "node:test";
 import {brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync} from "node:zlib";
 
-import {byteRange, createServe, formatListenLog, lanAddresses, missingAssetNotice, serve} from "../server.mjs";
+import {byteRange, createServe, formatListenLog, lanAddresses, missingAssetNotice, REQUIRED_ASSETS_SCHEMA, serve} from "../server.mjs";
 
 async function request(url, method, range, headers = {}, handler = serve) {
   const chunks = [];
@@ -48,6 +48,7 @@ test("默认入口、HEAD 及缺失资源", async () => {
   assert.equal((await request("/missing.mp4", "GET")).status, 404);
   assert.equal((await request("/assets/data/catalog.js", "GET")).status, 404);
   assert.equal((await request("/assets/data", "GET")).status, 404);
+  assert.equal((await request("/assets/manifest.json", "GET")).status, 404);
   assert.equal((await request("/assets/ui/../data/catalog.js", "GET")).status, 404);
   assert.equal((await request("/assets/../package.json", "GET")).status, 404);
 });
@@ -142,12 +143,26 @@ test("发布目录直出预压缩 Brotli/Gzip 并按分级策略下发缓存头�
     const localMedia = await request("/assets/media/music0.m4a", "HEAD");
     assert.equal(localMedia.headers["Cache-Control"], "no-cache");
 
-    // Asset pack presence check for dev startup warning
+    // Asset pack presence & manifest schema checks for dev startup warning
     assert.equal(missingAssetNotice(), null);
     assert.equal(missingAssetNotice(dir, join(dir, "missing-assets")), null);
     const notice = missingAssetNotice(undefined, join(dir, "missing-assets"));
     assert.match(notice, /未检测到资产包/);
     assert.match(notice, /data[\\/]catalog\.js/);
+
+    const mockAssets = join(dir, "mock-assets");
+    mkdirSync(join(mockAssets, "data"), {recursive: true});
+    writeFileSync(join(mockAssets, "data", "catalog.js"), "globalThis.RECRUIT_CATALOG={};\n");
+    assert.equal(missingAssetNotice(undefined, mockAssets), null);
+
+    writeFileSync(join(mockAssets, "manifest.json"), JSON.stringify({schemaVersion: REQUIRED_ASSETS_SCHEMA, assetsVersion: "1.0.0"}));
+    assert.equal(missingAssetNotice(undefined, mockAssets), null);
+
+    writeFileSync(join(mockAssets, "manifest.json"), JSON.stringify({schemaVersion: REQUIRED_ASSETS_SCHEMA + 1, assetsVersion: "2.0.0"}));
+    assert.match(missingAssetNotice(undefined, mockAssets), /结构版本不匹配/);
+
+    writeFileSync(join(mockAssets, "manifest.json"), "{invalid json");
+    assert.match(missingAssetNotice(undefined, mockAssets), /资产包清单损坏/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
