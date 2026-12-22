@@ -1,6 +1,29 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const catalog = RECRUIT;
+const rateKey = pool => "recruit.upRate." + pool.StorageId;
+const unsavedRates = new Map();
+function customRate(pool) {
+  if (!pool.ATypeUpPkg) return;
+  if (unsavedRates.has(pool.StorageId)) return unsavedRates.get(pool.StorageId);
+  try {
+    const rate = JSON.parse(localStorage.getItem(rateKey(pool)));
+    if (Number.isInteger(rate) && rate >= 0 && rate <= 10000 && rate !== Recruitment.baseUpRate(pool))
+      return rate;
+  } catch {}
+}
+function setRate(pool, rate) {
+  const value = rate === Recruitment.baseUpRate(pool) ? undefined : rate;
+  try {
+    if (value === undefined) localStorage.removeItem(rateKey(pool));
+    else localStorage.setItem(rateKey(pool), String(value));
+    unsavedRates.delete(pool.StorageId);
+    return true;
+  } catch {
+    unsavedRates.set(pool.StorageId, value);
+    return false;
+  }
+}
 const byId = new Map(catalog.pools.map(pool => [pool.Id, pool]));
 const available =
     Object.fromEntries(Object.entries(RECRUIT_ART).map(([key, names]) => [key, new Set(names)]));
@@ -376,6 +399,7 @@ function updateProgress() {
   $("pity").replaceChildren(
       "剩余 ", element("em", remaining),
       " 次招募必得" + (pool.ATypeUpPkg ? "当期" : "5星") + (disc ? "秘纹" : "旅人"));
+  $("detailBtn").textContent = customRate(pool) == null ? "卡池详情" : "自定义概率";
   CoverInfo.updateProgress(pool, progress);
 }
 function pick(next) {
@@ -558,6 +582,9 @@ function detail() {
   if (pool.ExtraGiveItemID) values.push(catalog.items[pool.ExtraGiveItemID].name);
   const body = $("panelBody");
   panel("卡池详情", "detail", () => probability(1), "概率详情");
+  const rate = customRate(pool);
+  if (rate != null)
+    body.append(element("h3", "当前 UP 五星基础概率 " + rate / 100 + "% · 以下为原始卡池说明"));
   if (featured(pool).length) {
     body.append(element("h3", type.Title4));
     for (const [heading, pack] of [[type.Desc4, pool.ATypeUpPkg], ["往期限定（占五星概率的 10%）", pool.AHistoryUpTypePKg], [type.Desc5, pool.BTypeUpPkg]]) {
@@ -615,7 +642,7 @@ function appendItemRow(table, id, up) {
 function probability(page) {
   panel("概率详情", "probability", () => detail(), "卡池详情");
   const up = new Set(featured(pool));
-  const entries = [...Recruitment.probabilities(pool)].sort(([a], [b]) =>
+  const entries = [...Recruitment.probabilities(pool, customRate(pool))].sort(([a], [b]) =>
       Number(up.has(b)) - Number(up.has(a)) || catalog.items[b].star - catalog.items[a].star ||
       Number(catalog.items[b].character) - Number(catalog.items[a].character) || a - b);
   const table = itemTable("probabilities", ["类型", "品级", "名字", "概率"]);
@@ -831,6 +858,7 @@ async function openRecords() {
     await Records.open($("records"), {
       player,
       hiddenPools,
+      customRate, setRate,
       close: closeRecords,
       clearHistory: async () => {
         const fresh = await Save.clearAll();
@@ -1546,7 +1574,8 @@ async function begin(count) {
   if ($("welcomeNotice") && !$("welcomeNotice").hidden) $("welcomeNotice").hidden = true;
   busy = true;
   try {
-    batch = await Save.transact(state => Recruitment.draw(state, pool, count));
+    const rate = customRate(pool);
+    batch = await Save.transact(state => Recruitment.draw(state, pool, count, Math.random, Date.now(), rate));
     channel?.postMessage("draw");
     startMovie();
   } catch {

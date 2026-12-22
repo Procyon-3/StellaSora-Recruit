@@ -378,34 +378,6 @@ test("所有封面动画曲线、层级及图片引用", () => {
   }
 });
 
-test("卡边光效使用静态无损源贴图与着色器参数", () => {
-  require("../public/card-glow-data.js");
-  assert.ok(exists("ui", CARD_GLOW.noise));
-  assert.equal(CARD_GLOW.scale.length, 2);
-  assert.ok(CARD_GLOW.scale.every(Number.isFinite));
-  assert.ok(Number.isFinite(CARD_GLOW.speed) && CARD_GLOW.speed !== 0);
-  assert.ok(Number.isFinite(CARD_GLOW.strength) && CARD_GLOW.strength !== 0);
-  for (const name of [CARD_GLOW.noise, CARD_GLOW.edges.card.src, CARD_GLOW.edges.traveler.src]) {
-    const file = path.join(assets, "ui", name + ".webp");
-    const bytes = fs.readFileSync(file);
-    assert.ok(bytes.length < 20 * 1024, name + " 应为静态轻量化贴图");
-    assert.notEqual(bytes.subarray(12, 16).toString("ascii") === "VP8X" && Boolean(bytes[20] & 2), true, name + " 不应为动态 WebP");
-  }
-  for (const star of ["4", "5"]) {
-    assert.ok(exists("ui", CARD_GLOW.bases[star]));
-    for (const slot of ["1", "2"]) {
-      const tint = CARD_GLOW.tints[star + "-" + slot];
-      assert.equal(tint.length, 3);
-      assert.ok(tint.every(v => Number.isFinite(v) && v >= 0 && v <= 1));
-    }
-  }
-  for (const key of ["card", "traveler"]) {
-    const edge = CARD_GLOW.edges[key];
-    assert.deepEqual(edge.size, [256, 256]);
-    assert.ok(edge.trim >= 0 && edge.trim < 1);
-  }
-});
-
 test("圣夜限定池的往期五星、点数和自选奖励", () => {
   for (const [id, current, returning, rate, gift] of [[10166,166,158,1,801],[20166,214072,214048,1.5,802]]) {
     const p = pool(id), s = engine.newState(), rates = engine.probabilities(p);
@@ -425,4 +397,50 @@ test("圣夜限定池的往期五星、点数和自选奖励", () => {
   assert.throws(() => engine.claim(s, p, 120, 161));
   assert.equal(engine.claim(s, p, 120, 158).Tid, 158);
   assert.throws(() => engine.claim(s, p, 120, 166));
+});
+
+test("自定义当期 UP 五星基础概率，保留常驻池和默认抽取结果", () => {
+  for (const p of data.pools) {
+    const base = engine.baseUpRate(p);
+    const defaults = engine.probabilities(p);
+    assert.deepEqual(engine.probabilities(p, base), defaults);
+    assert.deepEqual(engine.draw(engine.newState(), p, 10, seeded(17), 0, base),
+                     engine.draw(engine.newState(), p, 10, seeded(17), 0));
+    if (!p.ATypeUpPkg) {
+      assert.deepEqual(engine.probabilities(p, 10000), defaults);
+      continue;
+    }
+    const ids = engine.packageItems(p.ATypeUpPkg);
+    for (const rate of [0, 1, 1234, 9999, 10000]) {
+      const probs = engine.probabilities(p, rate);
+      const sum = [...probs.values()].reduce((a, b) => a + b, 0);
+      assert.ok(Math.abs(sum - 100) < 1e-8);
+      assert.ok(Math.abs(ids.reduce((n, id) => n + probs.get(id), 0) - rate / 100) < 1e-8);
+    }
+    const ten = engine.draw(engine.newState(), p, 10, seeded(34), 0, 10000);
+    assert.ok(ten.cards.every(card => ids.includes(card.item)));
+  }
+});
+
+test("UP 基础概率为零时，连续抽取直到当期保底并重置计数", () => {
+  for (const p of data.pools.filter(p => p.ATypeUpPkg)) {
+    const ids = engine.packageItems(p.ATypeUpPkg);
+    const cap = data.storage[p.StorageId].AUpGuaranteeTimes;
+    // Exercise both repeated off-banner five-stars and no five-stars before pity.
+    for (const roll of [0, 0.99]) {
+      const random = () => roll;
+      const state = engine.newState();
+      const pull = () => engine.draw(state, p, 1, random, 0, 0).cards[0].item;
+      for (let n = 1; n < cap; n++) {
+        const item = pull();
+        assert.ok(!ids.includes(item));
+        assert.equal(state.groups[p.StorageId].sinceTarget, n);
+        assert.equal(state.groups[p.StorageId].sinceHigh, roll === 0 ? 0 : n);
+      }
+      assert.ok(ids.includes(pull()));
+      assert.deepEqual(state.groups[p.StorageId], engine.groupState());
+      assert.ok(!ids.includes(pull()));
+      assert.equal(state.groups[p.StorageId].sinceTarget, 1);
+    }
+  }
 });

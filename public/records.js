@@ -393,7 +393,8 @@ const Records = (() => {
       {id: "five", label: "五星分析", badge: true},
       {id: "log", label: "抽卡流水", badge: true},
       {id: "pools", label: "卡池汇总", badge: true},
-      {id: "collection", label: "获得与图鉴"}
+      {id: "collection", label: "获得与图鉴"},
+      {id: "rates", label: "概率调节"}
     ];
     const tabBtns = new Map();
     const tabBadges = new Map();
@@ -1518,6 +1519,84 @@ const Records = (() => {
     container.append(grid);
   }
 
+  // ==================== Tab 6: Featured five-star rates ====================
+  function renderRates(container) {
+    const panel = el("section", null, "rec-panel");
+    const bar = el("div", null, "rec-cyan-bar is-navy");
+    bar.append(el("h3", "当期 UP 五星 · 单抽基础概率", "rec-bar-title"),
+               el("span", "不含保底", "rec-bar-note"));
+    const body = el("div", null, "rec-panel-body rec-rates");
+    const status = el("div", "调整后自动保存到本机，从下一抽开始生效。");
+    status.setAttribute("role", "status");
+    for (const group of GROUP_ORDER) {
+      const pool = catalog.pools.find(p => p.StorageId === group && p.ATypeUpPkg && !host.hiddenPools.has(p.Id));
+      if (!pool) continue;
+      const name = Recruitment.discPool(pool) ? "秘纹" : "旅人";
+      const base = Recruitment.baseUpRate(pool);
+      const row = el("div", null, "rec-rate-row");
+      const label = el("label", name + " UP 五星");
+      label.append(el("small", "默认 " + base / 100 + "%"));
+      const slider = el("input");
+      const input = el("input", null, "rec-input");
+      input.id = label.htmlFor = "upRate" + group;
+      slider.type = "range";
+      slider.setAttribute("aria-label", name + " UP 五星概率（%）");
+      input.type = "number";
+      input.inputMode = "decimal";
+      for (const control of [slider, input]) {
+        control.min = "0";
+        control.max = "100";
+        control.step = "0.01";
+      }
+      function showRate() {
+        const rate = host.customRate(pool) ?? base;
+        slider.value = input.value = String(rate / 100);
+      }
+      function save(rate) {
+        const saved = host.setRate(pool, rate);
+        status.textContent = name + " UP 五星基础概率已设为 " + rate / 100 + "%" +
+            (saved ? "，已保存到本机。" : "，浏览器无法保存，仅本页生效。");
+      }
+      slider.oninput = () => {
+        input.value = slider.value;
+        save(Math.round(slider.valueAsNumber * 100));
+      };
+      let editing = false;
+      const valid = () => input.validity.valid && Number.isFinite(input.valueAsNumber);
+      input.oninput = () => {
+        editing = true;
+        status.textContent = valid() ? "按回车或点按其他位置保存。" :
+            "请输入 0 到 100 之间的数值，最多保留两位小数。";
+      };
+      input.onkeydown = event => {
+        if (event.key === "Enter" && !event.isComposing) {
+          event.preventDefault();
+          input.blur();
+        }
+      };
+      input.onblur = () => {
+        if (!editing) return;
+        editing = false;
+        if (valid()) save(Math.round(input.valueAsNumber * 100));
+        else status.textContent = "输入无效，保留当前设置。";
+        showRate();
+      };
+      const reset = btn("恢复默认", () => {
+        playClick();
+        save(base);
+        showRate();
+      }, "rec-btn-ghost");
+      showRate();
+      const percent = el("span");
+      percent.append(input, " %");
+      row.append(label, slider, percent, reset);
+      body.append(row);
+    }
+    body.append(status, el("div", "同类 UP 池共用设置，其他结果按原有权重分配剩余概率。常驻池和保底规则不变。即使设为 0%，保底仍可能抽到当期 UP 五星。"));
+    panel.append(bar, body);
+    container.append(panel);
+  }
+
   function renderActiveTab(resetScroll = false) {
     if (!refs || !data) return;
     const prevScroll = refs.scroll.scrollTop;
@@ -1531,6 +1610,7 @@ const Records = (() => {
     else if (ui.tab === "log") renderLog(refs.main);
     else if (ui.tab === "pools") renderPools(refs.main);
     else if (ui.tab === "collection") renderCollection(refs.main);
+    else if (ui.tab === "rates") renderRates(refs.main);
 
     refs.scroll.scrollTop = resetScroll ? 0 : prevScroll;
   }

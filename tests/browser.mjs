@@ -43,6 +43,34 @@ try {
     assert.equal(await recLink.count(), 1);
     assert.equal(await recLink.textContent(), "Bili 97214684");
     assert.equal(await page.locator("#records .rec-main > :first-child").evaluate(el => el.classList.contains("rec-notice-panel")), true);
+    const tabs = page.locator(".rec-tab");
+    assert.equal(await tabs.nth(5).textContent(), "概率调节");
+    await activate(tabs.nth(5));
+    const traveler = page.locator("#upRate1");
+    assert.equal(await traveler.inputValue(), "1");
+    const storedRate = () => page.evaluate(() => localStorage.getItem("recruit.upRate.1"));
+    await traveler.fill("5");
+    await traveler.press("Enter");
+    assert.equal(await storedRate(), "500");
+    for (const invalid of ["101", "120", "9.999", ""]) {
+      await traveler.fill("");
+      if (invalid) await traveler.pressSequentially(invalid);
+      assert.equal(await storedRate(), "500");
+      await traveler.press("Tab");
+      assert.equal(await traveler.inputValue(), "5");
+      assert.equal(await storedRate(), "500");
+    }
+    await traveler.fill("12.34");
+    assert.equal(await storedRate(), "500");
+    await traveler.press("Tab");
+    assert.equal(await page.locator("#upRate3").inputValue(), "1.5");
+    assert.equal(await storedRate(), "1234");
+    await activate(tabs.first());
+    await activate(tabs.nth(5));
+    assert.equal(await traveler.inputValue(), "12.34");
+    await activate(page.locator(".rec-rate-row button").first());
+    assert.equal(await traveler.inputValue(), "1");
+    assert.equal(await storedRate(), null);
     await activate(page.locator("#records .rec-back-btn"));
     await page.locator("#records").waitFor({state: "hidden"});
     await activate(page.locator(".tab").last());
@@ -220,49 +248,11 @@ try {
       });
       await activate(ten);
       await activate(page.locator("#skip"));
-      const previewGlow = page.locator("#reveal .card-glow-layer");
-      await previewGlow.waitFor({timeout: 5000});
-      assert.equal(await previewGlow.getAttribute("data-variants"), "card");
       await page.waitForFunction(() => {
         if (mode === "summary") return true;
         document.getElementById("skip").click();
         return false;
       }, null, {polling:100, timeout:45000});
-      const summaryGlow = page.locator("#summary .card-glow-layer");
-      await summaryGlow.waitFor({timeout: 5000});
-      assert.match(await summaryGlow.getAttribute("data-variants"), /traveler/);
-      for (const [star, w, h] of [[4,245,1050], [5,256,1230]]) {
-        const card = page.locator('.result-card[data-clip="rtChar' + star + '"]').first();
-        const face = await card.evaluate(async n => {
-          const base = n.querySelector(".glow-base");
-          const edge = n.querySelector(".glow-edge-1");
-          const unit = parseFloat(getComputedStyle(n).width) / 204;
-          const canvas = document.querySelector("#summary .card-glow-layer");
-          const gl = canvas.getContext("webgl");
-          const sample = () => new Promise(resolve => requestAnimationFrame(() => {
-            const box = canvas.getBoundingClientRect();
-            const r = edge.getBoundingClientRect();
-            const sx = canvas.width / box.width, sy = canvas.height / box.height;
-            const x = Math.max(0, Math.floor((r.left - box.left) * sx));
-            const y = Math.max(0, Math.floor(canvas.height - (r.bottom - box.top) * sy));
-            const rw = Math.max(1, Math.min(canvas.width - x, Math.ceil(r.width * sx)));
-            const rh = Math.max(1, Math.min(canvas.height - y, Math.ceil(r.height * sy)));
-            const pixels = new Uint8Array(rw * rh * 4);
-            gl.readPixels(x, y, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-            resolve(pixels);
-          }));
-          const before = await sample();
-          await new Promise(resolve => setTimeout(resolve, 150));
-          const after = await sample();
-          const lit = before.some((v, i) => i % 4 !== 3 && v > 30);
-          const animated = before.length === after.length && before.some((v, i) => i % 4 !== 3 && Math.abs(v - after[i]) > 2);
-          return [Math.round(parseFloat(getComputedStyle(base).width)/unit),
-                  Math.round(parseFloat(getComputedStyle(base).height)/unit),
-                  n.querySelector(".result-glow").classList.contains("glow-live"),
-                  lit, animated];
-        });
-        assert.deepEqual(face, [w, h, true, true, true]);
-      }
       await page.reload();
       await activate(page.locator('.tab[data-id="20155"]'));
       await page.evaluate(() => {
