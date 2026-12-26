@@ -1,6 +1,7 @@
 // The client groups pity by StorageId. Claimable milestones belong to the individual banner.
 const Recruitment = (() => {
   const data = globalThis.RECRUIT;
+  const MAX_PITY = 500;
   const newState = () => ({groups: {}, pools: {}, owned: {}, gifts: {}});
   const groupState = () => ({sinceHigh: 0, sinceTarget: 0, sinceFour: 0});
   const poolState = () => ({total: 0, tenBonus: false, claimed: {}});
@@ -22,25 +23,102 @@ const Recruitment = (() => {
     const storage = data.storage[pool.StorageId];
     return pool.ATypeUpPkg ? data.curves[storage.ATypeGroup][0] * storage.ATypeUpProb / 10000 : 0;
   }
-  function tierRates(pool, sinceHigh, upRate) {
+  function defaultRates(pool) {
     const storage = data.storage[pool.StorageId];
-    const highRate = data.curves[storage.ATypeGroup][sinceHigh];
-    if (highRate === undefined)
-      throw Error("保底计数超出客户端概率表");
-    const up = storage.ATypeUpProb || 0;
-    const four = storage.BTypeProb;
-    // Keep the original five-star guarantee and its featured split.
-    if (!pool.ATypeUpPkg || highRate === 10000 || !Number.isInteger(upRate) ||
-        upRate < 0 || upRate > 10000 || upRate === baseUpRate(pool))
-      return {high: highRate, four, up};
-    const scale = (10000 - upRate) / (10000 - highRate * up / 10000);
-    const high = upRate + highRate * (1 - up / 10000) * scale;
-    return {high, four: four * scale, up: high ? upRate * 10000 / high : 0};
+    const curve = data.curves[storage.ATypeGroup];
+    const curveLen = Object.keys(curve).length;
+    return {
+      highRate: curve[0],
+      upProb: pool.ATypeUpPkg ? (storage.ATypeUpProb || 0) : null,
+      fourRate: storage.BTypeProb,
+      fourUpProb: pool.BTypeUpPkg ? (storage.BTypeUpProb || 0) : null,
+      highPity: pool.ATypeGuaranteeTimes || curveLen,
+      upPity: pool.ATypeUpPkg ? (storage.AUpGuaranteeTimes || null) : null,
+      pityDisabled: false
+    };
   }
-  function roll(pool, group, random, upRate) {
+  function clampInt(value, min, max, fallback) {
+    return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+  }
+  function resolveRates(pool, config) {
     const storage = data.storage[pool.StorageId];
-    const {high, four, up: featured} = tierRates(pool, group.sinceHigh, upRate);
-    const forceTarget = storage.AUpGuaranteeTimes && group.sinceTarget + 1 >= storage.AUpGuaranteeTimes;
+    const base = defaultRates(pool);
+    const baseFourUp = base.fourUpProb || 0;
+    const baseOther = storage.BTypeGuaranteeProb || 0;
+    const baseNonUp = 10000 - baseFourUp;
+    if (typeof config === "number") {
+      return {
+        ...base,
+        upProb: base.upProb || 0,
+        fourUpProb: baseFourUp,
+        fourOther: baseOther,
+        upPity: base.upPity || 0,
+        legacyUpRate: config,
+        customHighRate: false,
+        isCustom: Boolean(pool.ATypeUpPkg) && Number.isInteger(config) &&
+            config >= 0 && config <= 10000 && config !== baseUpRate(pool)
+      };
+    }
+    const raw = config && typeof config === "object" ? config : {};
+    const pityDisabled = raw.pityDisabled === true;
+    const highRate = clampInt(raw.highRate, 0, 10000, base.highRate);
+    const fourRateRaw = clampInt(raw.fourRate, 0, 10000, base.fourRate);
+    const fourRate = Math.min(fourRateRaw, 10000 - highRate);
+    const upProb = base.upProb !== null ? clampInt(raw.upProb, 0, 10000, base.upProb) : 0;
+    const fourUpProb = base.fourUpProb !== null ? clampInt(raw.fourUpProb, 0, 10000, base.fourUpProb) : 0;
+    const highPity = clampInt(raw.highPity, 1, MAX_PITY, base.highPity);
+    const upPity = base.upPity !== null ? clampInt(raw.upPity, 1, MAX_PITY, base.upPity) : 0;
+    const fourOther = !pool.BTypeUpPkg || fourUpProb === baseFourUp ? baseOther :
+                      baseNonUp > 0 ? (10000 - fourUpProb) * baseOther / baseNonUp : 0;
+    const isCustom = pityDisabled || highRate !== base.highRate || fourRate !== base.fourRate ||
+        highPity !== base.highPity ||
+        (base.upProb !== null && upProb !== base.upProb) ||
+        (base.fourUpProb !== null && fourUpProb !== base.fourUpProb) ||
+        (base.upPity !== null && upPity !== base.upPity);
+    return {
+      highRate, upProb, fourRate, fourUpProb, fourOther, highPity, upPity, pityDisabled,
+      defaultHighPity: base.highPity,
+      legacyUpRate: null,
+      customHighRate: highRate !== base.highRate,
+      isCustom
+    };
+  }
+  function tierRates(pool, sinceHigh, config, forBase = false, resolved = null) {
+    const storage = data.storage[pool.StorageId];
+    const r = resolved || resolveRates(pool, config);
+    if (r.legacyUpRate !== null) {
+      const curve = data.curves[storage.ATypeGroup];
+      const highRate = !forBase && sinceHigh + 1 >= r.highPity ? 10000 : curve[sinceHigh];
+      if (highRate === undefined)
+        throw Error("保底计数超出客户端概率表");
+      const up = storage.ATypeUpProb || 0;
+      const four = storage.BTypeProb;
+      const upRate = r.legacyUpRate;
+      // Keep the original five-star guarantee and its featured split.
+      if (!pool.ATypeUpPkg || highRate === 10000 || !Number.isInteger(upRate) ||
+          upRate < 0 || upRate > 10000 || upRate === baseUpRate(pool))
+        return {high: highRate, four: highRate === 10000 ? 0 : four, up, fourUp: r.fourUpProb, fourOther: r.fourOther};
+      const scale = (10000 - upRate) / (10000 - highRate * up / 10000);
+      const high = upRate + highRate * (1 - up / 10000) * scale;
+      return {high, four: four * scale, up: high ? upRate * 10000 / high : 0,
+              fourUp: r.fourUpProb, fourOther: r.fourOther};
+    }
+    if (!forBase && !r.pityDisabled && sinceHigh + 1 >= r.highPity)
+      return {high: 10000, four: 0, up: r.upProb, fourUp: r.fourUpProb, fourOther: r.fourOther};
+    const curve = data.curves[storage.ATypeGroup];
+    const useCurve = !forBase && !r.pityDisabled && !r.customHighRate &&
+        r.highPity === r.defaultHighPity && curve[sinceHigh] !== undefined;
+    const high = useCurve ? curve[sinceHigh] : r.highRate;
+    const four = Math.min(r.fourRate, Math.max(0, 10000 - high));
+    return {high, four, up: r.upProb, fourUp: r.fourUpProb, fourOther: r.fourOther};
+  }
+  function roll(pool, group, random, config, resolved = null) {
+    const storage = data.storage[pool.StorageId];
+    const r = resolved || resolveRates(pool, config);
+    const {high, four, up: featured, fourUp, fourOther} = tierRates(pool, group.sinceHigh, config, false, r);
+    const forceTarget = !r.pityDisabled && Boolean(pool.ATypeUpPkg) && r.upPity > 0 &&
+        group.sinceTarget + 1 >= r.upPity;
+    const forceFour = !r.pityDisabled && group.sinceFour >= 9;
     const tier = random() * 10000;
     let pack;
     if (forceTarget || tier < high) {
@@ -48,13 +126,11 @@ const Recruitment = (() => {
       pack = up ? pool.ATypeUpPkg : pool.ATypePkg;
       if (!up && pool.AHistoryUpTypePKg && random() * 10000 < storage.AHistoryUpTypeProb)
         pack = pool.AHistoryUpTypePKg;
-    } else if (group.sinceFour >= 9 || tier < high + four) {
-      const up = storage.BTypeUpProb || 0;
-      const other = storage.BTypeGuaranteeProb;
-      const value = random() * (group.sinceFour >= 9 ? up + other : 10000);
-      if (value < up)
+    } else if (forceFour || tier < high + four) {
+      const value = random() * (forceFour ? fourUp + fourOther : 10000);
+      if (pool.BTypeUpPkg && value < fourUp)
         pack = pool.BTypeUpPkg;
-      else if (value < up + other)
+      else if (!pool.BTypePkg || value < fourUp + fourOther)
         pack = pool.BGuaranteePkg;
       else
         pack = pool.BTypePkg;
@@ -88,14 +164,15 @@ const Recruitment = (() => {
     for (const [id, quantity] of extras) state.gifts[id] = (state.gifts[id] || 0) + quantity;
     return extras;
   }
-  function draw(state, pool, count, random = Math.random, at = Date.now(), upRate) {
+  function draw(state, pool, count, random = Math.random, at = Date.now(), config) {
     if (count !== 1 && count !== 10)
       throw Error("招募次数无效");
     const group = state.groups[pool.StorageId] ||= groupState();
     const progress = state.pools[pool.Id] ||= poolState();
+    const resolved = resolveRates(pool, config);
     const cards = [];
     for (let i = 0; i < count; i++) {
-      const item = roll(pool, group, random, upRate);
+      const item = roll(pool, group, random, config, resolved);
       const owned = state.owned[item] || 0;
       const extras = acquire(state, item, 1);
       cards.push({pool: pool.Id, group: pool.StorageId, item, copiesBefore: owned, extras, at});
@@ -110,18 +187,19 @@ const Recruitment = (() => {
     for (const [id, quantity] of gifts) state.gifts[id] = (state.gifts[id] || 0) + quantity;
     return {cards, gifts};
   }
-  function probabilities(pool, upRate) {
+  function probabilities(pool, config) {
     const storage = data.storage[pool.StorageId];
-    const tiers = tierRates(pool, 0, upRate);
+    const tiers = tierRates(pool, 0, config, true);
     const high = tiers.high / 100, four = tiers.four / 100;
-    const upHigh = tiers.up / 10000, upFour = (storage.BTypeUpProb || 0) / 10000;
-    const specialFour = storage.BTypeGuaranteeProb / 10000;
+    const upHigh = tiers.up / 10000, upFour = tiers.fourUp / 10000;
+    const specialFour = tiers.fourOther / 10000;
     const history = pool.AHistoryUpTypePKg ? storage.AHistoryUpTypeProb / 10000 : 0;
     const rates = [
       [pool.ATypeUpPkg, high * upHigh], [pool.AHistoryUpTypePKg, high * (1 - upHigh) * history],
       [pool.ATypePkg, high * (1 - upHigh) * (1 - history)],
       [pool.BTypeUpPkg, four * upFour], [pool.BGuaranteePkg, four * specialFour],
-      [pool.BTypePkg, four * (1 - upFour - specialFour)], [pool.CTypePkg, Math.max(0, 100 - high - four)]
+      [pool.BTypePkg, four * Math.max(0, 1 - upFour - specialFour)],
+      [pool.CTypePkg, Math.max(0, 100 - high - four)]
     ];
     const result = new Map();
     for (const [id, prob] of rates) {
@@ -150,7 +228,10 @@ const Recruitment = (() => {
     const extras = acquire(state, reward.Tid, reward.Qty);
     return {...reward, copiesBefore, extras};
   }
-  return {newState, poolState, groupState, packageItems, baseUpRate, probabilities, draw, claim, milestones, discPool};
+  return {
+    MAX_PITY, newState, poolState, groupState, packageItems, baseUpRate, defaultRates, resolveRates,
+    probabilities, draw, claim, milestones, discPool
+  };
 })();
 if (typeof module !== "undefined")
   module.exports = Recruitment;

@@ -73,6 +73,7 @@ CORE_JS = [
     "cover-info-data.js",
     "cover-info.js",
     "item-details.js",
+    "changenote.js",
     "app.js",
 ]
 PRESENTATION_CSS = [

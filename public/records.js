@@ -124,6 +124,23 @@ const Records = (() => {
     host?.cue?.("ui_recuit_gacha_click");
   }
 
+  function samplePoolForGroup(groupId) {
+    const hidden = host?.hiddenPools || new Set([1001]);
+    return catalog.pools.find(p => p.StorageId === groupId && p.ATypeUpPkg && !hidden.has(p.Id)) ||
+        catalog.pools.find(p => p.StorageId === groupId && !hidden.has(p.Id)) ||
+        catalog.pools.find(p => p.StorageId === groupId) || null;
+  }
+
+  function applyGroupRates(groupStat) {
+    if (!groupStat) return;
+    const sample = samplePoolForGroup(groupStat.id);
+    const resolved = sample ? Recruitment.resolveRates(sample, host?.customRate?.(sample)) : null;
+    groupStat.baseCap = hardCapForGroup(groupStat.id);
+    groupStat.cap = resolved ? resolved.highPity : groupStat.baseCap;
+    groupStat.upCap = resolved && resolved.upPity ? resolved.upPity : (groupStat.storage?.AUpGuaranteeTimes || null);
+    groupStat.pityDisabled = Boolean(resolved?.pityDisabled);
+  }
+
   // Single-pass O(N) analytics over player state + ascending history rows
   function analyze(playerState, rawHistory) {
     const state = playerState || Recruitment.newState();
@@ -147,12 +164,14 @@ const Records = (() => {
     for (const sid of groupIds) {
       const storage = catalog.storage[sid];
       const live = state.groups?.[sid] || Recruitment.groupState();
-      groups.set(sid, {
+      const groupStat = {
         id: sid,
         name: storage ? storage.Name : "分组 " + sid,
         storage,
+        baseCap: hardCapForGroup(sid),
         cap: hardCapForGroup(sid),
         upCap: storage?.AUpGuaranteeTimes || null,
+        pityDisabled: false,
         live,
         total: 0,
         stars: {3: 0, 4: 0, 5: 0},
@@ -160,7 +179,9 @@ const Records = (() => {
         upHits: 0,
         fiveStars: [],
         lastAt: 0
-      });
+      };
+      applyGroupRates(groupStat);
+      groups.set(sid, groupStat);
     }
 
     const poolsMap = new Map();
@@ -221,7 +242,7 @@ const Records = (() => {
       const isFiveUp = star === 5 && hasFiveUp && (fiveUpCache.get(pool.Id)?.has(row.item) || false);
       const isOffBanner = star === 5 && hasFiveUp && !isFiveUp;
       const isStandardFive = star === 5 && !hasFiveUp;
-      const cap = groupStat ? groupStat.cap : 160;
+      const cap = groupStat ? groupStat.baseCap : 160;
 
       let pityCost = null;
       if (star === 5) {
@@ -588,6 +609,11 @@ const Records = (() => {
     return wrap;
   }
 
+  const NOTICE_SOCIAL_PATHS = {
+    bilibili: "M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.658.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893v-7.52c-.017-.765-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773zM8 11.107c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c0-.373.129-.689.386-.947.258-.257.574-.386.947-.386zm8 0c.373 0 .684.124.933.373.25.249.383.569.4.96v1.173c-.017.391-.15.711-.4.96-.249.25-.56.374-.933.374s-.684-.125-.933-.374c-.25-.249-.383-.569-.4-.96V12.44c.017-.391.15-.711.4-.96.249-.249.56-.373.933-.373Z",
+    github: "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+  };
+
   const DEFAULT_NOTICE = {
     title: "非官方同人模拟器声明",
     items: [
@@ -599,6 +625,18 @@ const Records = (() => {
         linkLabel: "Bili 97214684",
         linkUrl: "https://space.bilibili.com/97214684",
         after: " 第一时间下架。"
+      }
+    ],
+    links: [
+      {
+        id: "bilibili",
+        label: "B站主页",
+        url: "https://space.bilibili.com/97214684"
+      },
+      {
+        id: "github",
+        label: "GitHub 开源项目",
+        url: "https://github.com/Procyon-3/StellaSora-Recruit"
       }
     ]
   };
@@ -639,6 +677,27 @@ const Records = (() => {
       list.append(li);
     }
     body.append(list);
+
+    const links = Array.isArray(info.links) ? info.links : DEFAULT_NOTICE.links;
+    if (links.length) {
+      const socials = el("div", undefined, "rec-notice-socials");
+      socials.setAttribute("aria-label", "相关链接");
+      for (const link of links) {
+        const pathD = NOTICE_SOCIAL_PATHS[link.id];
+        if (!pathD || !link.url) continue;
+        const a = document.createElement("a");
+        a.className = "rec-notice-social-btn is-" + link.id;
+        a.href = link.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.setAttribute("aria-label", link.label);
+        a.title = link.label;
+        a.append(svgIcon("0 0 24 24", pathD, "rec-notice-social-svg"));
+        socials.append(a);
+      }
+      if (socials.childElementCount) body.append(socials);
+    }
+
     panel.append(bar, body);
     return panel;
   }
@@ -716,12 +775,16 @@ const Records = (() => {
 
       // 5★ hard pity bar
       const sinceHigh = g.live.sinceHigh || 0;
-      const leftHigh = Math.max(0, g.cap - sinceHigh);
-      const pctHigh = Math.min(100, (sinceHigh / g.cap) * 100);
+      const leftHigh = Math.max(1, g.cap - sinceHigh);
+      const pctHigh = g.pityDisabled ? 0 : Math.min(100, (sinceHigh / g.cap) * 100);
       const m1 = el("div", undefined, "rec-meter");
       const r1 = el("div", undefined, "rec-meter-row");
       const v1 = el("span", undefined, "rec-meter-val");
-      v1.append("已垫 ", el("em", sinceHigh), " / " + g.cap + "（距必得还差 " + leftHigh + " 抽）");
+      if (g.pityDisabled) {
+        v1.append("已垫 ", el("em", sinceHigh), " 抽（保底已关闭）");
+      } else {
+        v1.append("已垫 ", el("em", sinceHigh), " / " + g.cap + "（距必得还差 " + leftHigh + " 抽）");
+      }
       r1.append(el("span", "5★ 通用保底", "rec-meter-label"), v1);
       const t1 = el("div", undefined, "rec-bar-track");
       const f1 = el("div", undefined, "rec-bar-fill" + (pctHigh >= 75 ? " is-warm" : ""));
@@ -733,12 +796,16 @@ const Records = (() => {
       // UP guarantee bar (limited groups only)
       if (g.upCap) {
         const sinceTarget = g.live.sinceTarget || 0;
-        const leftTarget = Math.max(0, g.upCap - sinceTarget);
-        const pctTarget = Math.min(100, (sinceTarget / g.upCap) * 100);
+        const leftTarget = Math.max(1, g.upCap - sinceTarget);
+        const pctTarget = g.pityDisabled ? 0 : Math.min(100, (sinceTarget / g.upCap) * 100);
         const m2 = el("div", undefined, "rec-meter");
         const r2 = el("div", undefined, "rec-meter-row");
         const v2 = el("span", undefined, "rec-meter-val");
-        v2.append("已累计 ", el("em", sinceTarget), " / " + g.upCap + "（距 UP 必得还差 " + leftTarget + " 抽）");
+        if (g.pityDisabled) {
+          v2.append("已累计 ", el("em", sinceTarget), " 抽（保底已关闭）");
+        } else {
+          v2.append("已累计 ", el("em", sinceTarget), " / " + g.upCap + "（距 UP 必得还差 " + leftTarget + " 抽）");
+        }
         r2.append(el("span", "当期 5★ UP 必得", "rec-meter-label"), v2);
         const t2 = el("div", undefined, "rec-bar-track");
         const f2 = el("div", undefined, "rec-bar-fill is-up");
@@ -752,7 +819,7 @@ const Records = (() => {
       const foot = el("div", undefined, "rec-pity-foot");
       foot.append(
           el("span", "平均出金：" + fmtAvg(g.total, g.stars[5])),
-          el("span", "4★ 十抽保底：" + (g.live.sinceFour || 0) + " / 10"));
+          el("span", g.pityDisabled ? "4★ 十抽保底：已关闭" : "4★ 十抽保底：" + (g.live.sinceFour || 0) + " / 10"));
       if (g.upCap) {
         foot.append(el("span", "UP 命中：" + (g.upChecks ? g.upHits + "/" + g.upChecks : "—")));
       }
@@ -891,11 +958,15 @@ const Records = (() => {
     const pityBanner = el("div", undefined, "rec-current-pity-banner");
     if (selectedGroup) {
       const since = selectedGroup.live.sinceHigh || 0;
-      const pct = Math.min(100, (since / selectedGroup.cap) * 100);
+      const pct = selectedGroup.pityDisabled ? 0 : Math.min(100, (since / selectedGroup.cap) * 100);
       const row = el("div", undefined, "rec-meter-row");
       const right = el("span", undefined, "rec-meter-val");
-      right.append("已垫 ", el("em", since), " / " + selectedGroup.cap + " 抽" +
-          (selectedGroup.upCap ? " · UP 必得 " + (selectedGroup.live.sinceTarget || 0) + " / " + selectedGroup.upCap : ""));
+      if (selectedGroup.pityDisabled) {
+        right.append("已垫 ", el("em", since), " 抽（保底已关闭）");
+      } else {
+        right.append("已垫 ", el("em", since), " / " + selectedGroup.cap + " 抽" +
+            (selectedGroup.upCap ? " · UP 必得 " + (selectedGroup.live.sinceTarget || 0) + " / " + selectedGroup.upCap : ""));
+      }
       row.append(el("span", selectedGroup.name + " · 当前已垫进度", "rec-meter-label"), right);
       const track = el("div", undefined, "rec-bar-track");
       const fill = el("div", undefined, "rec-bar-fill" + (pct >= 75 ? " is-warm" : ""));
@@ -908,7 +979,7 @@ const Records = (() => {
       for (const sid of groupIds) {
         const g = groups.get(sid);
         const chip = el("span", undefined, "rec-pity-chip");
-        chip.append(g.name + " ", el("em", (g.live.sinceHigh || 0) + "/" + g.cap));
+        chip.append(g.name + " ", el("em", g.pityDisabled ? (g.live.sinceHigh || 0) + "（无保底）" : (g.live.sinceHigh || 0) + "/" + g.cap));
         chips.append(chip);
       }
       pityBanner.append(chips);
@@ -1519,82 +1590,326 @@ const Records = (() => {
     container.append(grid);
   }
 
-  // ==================== Tab 6: Featured five-star rates ====================
+  // ==================== Tab 6: Rate & pity tuning ====================
   function renderRates(container) {
-    const panel = el("section", null, "rec-panel");
-    const bar = el("div", null, "rec-cyan-bar is-navy");
-    bar.append(el("h3", "当期 UP 五星 · 单抽基础概率", "rec-bar-title"),
-               el("span", "不含保底", "rec-bar-note"));
-    const body = el("div", null, "rec-panel-body rec-rates");
-    const status = el("div", "调整后自动保存到本机，从下一抽开始生效。");
+    const RATE_GROUPS = [1, 3, 2, 4];
+    const PITY_MAX = Recruitment.MAX_PITY || 500;
+    const fmtRate = value => String(Number((value / 100).toFixed(2)));
+    const groupControllers = [];
+
+    const headToolbar = el("div", null, "rec-toolbar rec-top-controls rec-rates-toolbar");
+    const status = el("div", "调整后自动保存到本机，从下一抽开始生效。", "rec-rates-status");
     status.setAttribute("role", "status");
-    for (const group of GROUP_ORDER) {
-      const pool = catalog.pools.find(p => p.StorageId === group && p.ATypeUpPkg && !host.hiddenPools.has(p.Id));
-      if (!pool) continue;
-      const name = Recruitment.discPool(pool) ? "秘纹" : "旅人";
-      const base = Recruitment.baseUpRate(pool);
-      const row = el("div", null, "rec-rate-row");
-      const label = el("label", name + " UP 五星");
-      label.append(el("small", "默认 " + base / 100 + "%"));
-      const slider = el("input");
-      const input = el("input", null, "rec-input");
-      input.id = label.htmlFor = "upRate" + group;
-      slider.type = "range";
-      slider.setAttribute("aria-label", name + " UP 五星概率（%）");
-      input.type = "number";
-      input.inputMode = "decimal";
-      for (const control of [slider, input]) {
-        control.min = "0";
-        control.max = "100";
-        control.step = "0.01";
+    const resetAllBtn = btn("全部恢复默认", () => {
+      playClick();
+      let savedAll = true;
+      for (const ctrl of groupControllers) {
+        if (!ctrl.reset(true)) savedAll = false;
       }
-      function showRate() {
-        const rate = host.customRate(pool) ?? base;
-        slider.value = input.value = String(rate / 100);
-      }
-      function save(rate) {
-        const saved = host.setRate(pool, rate);
-        status.textContent = name + " UP 五星基础概率已设为 " + rate / 100 + "%" +
-            (saved ? "，已保存到本机。" : "，浏览器无法保存，仅本页生效。");
-      }
-      slider.oninput = () => {
-        input.value = slider.value;
-        save(Math.round(slider.valueAsNumber * 100));
-      };
-      let editing = false;
-      const valid = () => input.validity.valid && Number.isFinite(input.valueAsNumber);
-      input.oninput = () => {
-        editing = true;
-        status.textContent = valid() ? "按回车或点按其他位置保存。" :
-            "请输入 0 到 100 之间的数值，最多保留两位小数。";
-      };
-      input.onkeydown = event => {
-        if (event.key === "Enter" && !event.isComposing) {
-          event.preventDefault();
-          input.blur();
-        }
-      };
-      input.onblur = () => {
-        if (!editing) return;
-        editing = false;
-        if (valid()) save(Math.round(input.valueAsNumber * 100));
-        else status.textContent = "输入无效，保留当前设置。";
-        showRate();
-      };
-      const reset = btn("恢复默认", () => {
-        playClick();
-        save(base);
-        showRate();
-      }, "rec-btn-ghost");
-      showRate();
-      const percent = el("span");
-      percent.append(input, " %");
-      row.append(label, slider, percent, reset);
-      body.append(row);
+      updateResetAll();
+      status.textContent = "已恢复全部保底组为默认概率与保底规则" +
+          (savedAll ? "，已保存到本机。" : "，浏览器无法保存，仅本页生效。");
+    }, "rec-btn-ghost");
+    headToolbar.append(status, resetAllBtn);
+    container.append(headToolbar);
+
+    function updateResetAll() {
+      resetAllBtn.disabled = groupControllers.every(ctrl => !ctrl.isCustom());
     }
-    body.append(status, el("div", "同类 UP 池共用设置，其他结果按原有权重分配剩余概率。常驻池和保底规则不变。即使设为 0%，保底仍可能抽到当期 UP 五星。"));
-    panel.append(bar, body);
-    container.append(panel);
+
+    for (const group of RATE_GROUPS) {
+      const pool = samplePoolForGroup(group);
+      if (!pool || host.hiddenPools.has(pool.Id)) continue;
+      const storage = catalog.storage[group];
+      const base = Recruitment.defaultRates(pool);
+      const limited = Boolean(pool.ATypeUpPkg);
+      const groupName = storage ? storage.Name : (Recruitment.discPool(pool) ? "秘纹招募" : "旅人招募");
+
+      const panel = el("section", null, "rec-panel rec-rate-card");
+      panel.dataset.group = String(group);
+      const bar = el("div", null, "rec-cyan-bar" + (limited ? " is-navy" : ""));
+      const headLeft = el("div", null, "rec-rate-head-left");
+      const summary = el("span", "", "rec-bar-note rec-rate-summary");
+      headLeft.append(el("h3", groupName, "rec-bar-title"), summary);
+
+      const groupReset = btn("恢复默认", () => {
+        playClick();
+        const saved = resetGroup(false);
+        status.textContent = groupName + "已恢复默认设置" +
+            (saved ? "，已保存到本机。" : "，浏览器无法保存，仅本页生效。");
+      }, "rec-btn-ghost rec-rate-reset");
+      bar.append(headLeft, groupReset);
+
+      const body = el("div", null, "rec-panel-body rec-rates");
+      const updaters = [];
+
+      function currentConfig() {
+        const resolved = Recruitment.resolveRates(pool, host.customRate(pool));
+        return {
+          highRate: resolved.highRate,
+          upProb: resolved.upProb,
+          fourRate: resolved.fourRate,
+          fourUpProb: resolved.fourUpProb,
+          highPity: resolved.highPity,
+          upPity: resolved.upPity,
+          pityDisabled: resolved.pityDisabled,
+          isCustom: resolved.isCustom
+        };
+      }
+
+      function syncCard() {
+        const cfg = currentConfig();
+        for (const fn of updaters) fn(cfg);
+        const threeRate = Math.max(0, 10000 - cfg.highRate - cfg.fourRate);
+        const parts = [];
+        if (limited) {
+          const effUp = (cfg.highRate * cfg.upProb / 1000000).toFixed(2);
+          parts.push("等效 UP 5★ " + effUp + "%");
+        } else {
+          parts.push("5★ " + fmtRate(cfg.highRate) + "%");
+        }
+        parts.push("3★ " + fmtRate(threeRate) + "%");
+        parts.push(cfg.pityDisabled ? "保底已关闭" :
+            "保底 " + cfg.highPity + (limited ? "/" + cfg.upPity : "") + " 抽");
+        summary.textContent = parts.join(" · ");
+        groupReset.disabled = !cfg.isCustom;
+        updateResetAll();
+      }
+
+      function commit(nextCfg, message) {
+        const saved = host.setRate(pool, nextCfg);
+        applyGroupRates(data.groups.get(group));
+        syncCard();
+        if (message) {
+          status.textContent = message + (saved ? "，已保存到本机。" : "，浏览器无法保存，仅本页生效。");
+        }
+        return saved;
+      }
+
+      function resetGroup(silent) {
+        const saved = host.setRate(pool, undefined);
+        applyGroupRates(data.groups.get(group));
+        syncCard();
+        if (!silent) updateResetAll();
+        return saved;
+      }
+
+      function addPercentRow({id, labelText, defaultVal, key}) {
+        const row = el("div", null, "rec-rate-row");
+        const label = el("label", labelText);
+        label.append(el("small", "默认 " + fmtRate(defaultVal) + "%"));
+        const slider = el("input");
+        const input = el("input", null, "rec-input");
+        input.id = label.htmlFor = id;
+        slider.type = "range";
+        slider.setAttribute("aria-label", groupName + " " + labelText + "（%）");
+        input.type = "number";
+        input.inputMode = "decimal";
+        for (const control of [slider, input]) {
+          control.min = "0";
+          control.max = "100";
+          control.step = "0.01";
+        }
+
+        function applyValue(val) {
+          const next = currentConfig();
+          let effective = val;
+          let extra = "";
+          if (key === "highRate") {
+            next.highRate = val;
+            if (next.highRate + next.fourRate > 10000) {
+              next.fourRate = 10000 - next.highRate;
+              extra = "（4★ 基础概率自动调整为 " + fmtRate(next.fourRate) + "%）";
+            }
+          } else if (key === "fourRate") {
+            const maxFour = 10000 - next.highRate;
+            if (val > maxFour) {
+              effective = maxFour;
+              extra = "（受 5★ 基础概率限制，已自动调整为 " + fmtRate(maxFour) + "%）";
+            }
+            next.fourRate = effective;
+          } else {
+            next[key] = val;
+          }
+          commit(next, groupName + " · " + labelText + "已设为 " + fmtRate(effective) + "%" + extra);
+        }
+
+        slider.oninput = () => {
+          input.value = slider.value;
+          applyValue(Math.round(slider.valueAsNumber * 100));
+        };
+        let editing = false;
+        const valid = () => input.validity.valid && Number.isFinite(input.valueAsNumber);
+        input.oninput = () => {
+          editing = true;
+          status.textContent = valid() ? "按回车或点按其他位置保存。" :
+              "请输入 0 到 100 之间的数值，最多保留两位小数。";
+        };
+        input.onkeydown = event => {
+          if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            input.blur();
+          }
+        };
+        input.onblur = () => {
+          if (!editing) return;
+          editing = false;
+          if (valid()) applyValue(Math.round(input.valueAsNumber * 100));
+          else {
+            status.textContent = "输入无效，保留当前设置。";
+            syncCard();
+          }
+        };
+        updaters.push(cfg => {
+          slider.value = input.value = fmtRate(cfg[key]);
+        });
+        const unit = el("span", null, "rec-rate-unit");
+        unit.append(input, " %");
+        row.append(label, slider, unit);
+        body.append(row);
+      }
+
+      addPercentRow({
+        id: "rateHigh" + group,
+        labelText: "5★ 基础概率",
+        defaultVal: base.highRate,
+        key: "highRate"
+      });
+      if (limited) {
+        addPercentRow({
+          id: "rateUp" + group,
+          labelText: "5★ 出金 UP 占比",
+          defaultVal: base.upProb,
+          key: "upProb"
+        });
+      }
+      addPercentRow({
+        id: "rateFour" + group,
+        labelText: "4★ 基础概率",
+        defaultVal: base.fourRate,
+        key: "fourRate"
+      });
+      if (pool.BTypeUpPkg) {
+        addPercentRow({
+          id: "rateFourUp" + group,
+          labelText: "4★ 出紫 UP 占比",
+          defaultVal: base.fourUpProb,
+          key: "fourUpProb"
+        });
+      }
+
+      const pityBox = el("div", null, "rec-rate-pity-box");
+      const toggleRow = el("div", null, "rec-rate-toggle-row");
+      const toggleLabel = el("label", null, "rec-check rec-rate-toggle");
+      const noPityCb = document.createElement("input");
+      noPityCb.type = "checkbox";
+      noPityCb.id = "rateNoPity" + group;
+      toggleLabel.append(noPityCb, el("span", "关闭保底"));
+      const toggleHint = el("span", "开启后将同时关闭 5★ 硬保底、当期 UP 必得与 10 抽 4★ 保底", "rec-rate-toggle-hint");
+      toggleRow.append(toggleLabel, toggleHint);
+      pityBox.append(toggleRow);
+
+      noPityCb.onchange = () => {
+        playClick();
+        const next = currentConfig();
+        next.pityDisabled = noPityCb.checked;
+        commit(next, groupName + (noPityCb.checked ? "已关闭保底" : "已恢复启用保底"));
+      };
+      updaters.push(cfg => {
+        noPityCb.checked = cfg.pityDisabled;
+      });
+
+      function addPityRow({id, labelText, defaultVal, key}) {
+        const row = el("div", null, "rec-rate-row rec-rate-pity-row");
+        const label = el("label", labelText);
+        label.append(el("small", "默认 " + defaultVal + " 抽"));
+        const slider = el("input");
+        const input = el("input", null, "rec-input");
+        input.id = label.htmlFor = id;
+        slider.type = "range";
+        slider.setAttribute("aria-label", groupName + " " + labelText + "（抽）");
+        input.type = "number";
+        input.inputMode = "numeric";
+        for (const control of [slider, input]) {
+          control.min = "1";
+          control.max = String(PITY_MAX);
+          control.step = "1";
+        }
+
+        function applyValue(val) {
+          const next = currentConfig();
+          next[key] = val;
+          commit(next, groupName + " · " + labelText + "已设为 " + val + " 抽");
+        }
+
+        slider.oninput = () => {
+          input.value = slider.value;
+          applyValue(Math.round(slider.valueAsNumber));
+        };
+        let editing = false;
+        const valid = () => input.validity.valid && Number.isInteger(input.valueAsNumber) &&
+            input.valueAsNumber >= 1 && input.valueAsNumber <= PITY_MAX;
+        input.oninput = () => {
+          editing = true;
+          status.textContent = valid() ? "按回车或点按其他位置保存。" :
+              "请输入 1 到 " + PITY_MAX + " 之间的整数。";
+        };
+        input.onkeydown = event => {
+          if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            input.blur();
+          }
+        };
+        input.onblur = () => {
+          if (!editing) return;
+          editing = false;
+          if (valid()) applyValue(Math.round(input.valueAsNumber));
+          else {
+            status.textContent = "输入无效，保留当前设置。";
+            syncCard();
+          }
+        };
+        updaters.push(cfg => {
+          slider.value = input.value = String(cfg[key]);
+          slider.disabled = input.disabled = cfg.pityDisabled;
+          row.classList.toggle("is-disabled", cfg.pityDisabled);
+        });
+        const unit = el("span", null, "rec-rate-unit");
+        unit.append(input, " 抽");
+        row.append(label, slider, unit);
+        pityBox.append(row);
+      }
+
+      addPityRow({
+        id: "rateHighPity" + group,
+        labelText: "5★ 硬保底抽数",
+        defaultVal: base.highPity,
+        key: "highPity"
+      });
+      if (limited) {
+        addPityRow({
+          id: "rateUpPity" + group,
+          labelText: "当期 UP 必得保底",
+          defaultVal: base.upPity,
+          key: "upPity"
+        });
+      }
+
+      body.append(pityBox);
+      panel.append(bar, body);
+      container.append(panel);
+
+      groupControllers.push({
+        isCustom: () => currentConfig().isCustom,
+        reset: resetGroup
+      });
+      syncCard();
+    }
+
+    container.append(el("div",
+        "说明：同类保底组共用设置；5★ 与 4★ 基础概率之和不超过 100%，其余概率自动分配给 3★；累计招募奖励不受保底开关影响。",
+        "rec-rates-footnote"));
+    updateResetAll();
   }
 
   function renderActiveTab(resetScroll = false) {

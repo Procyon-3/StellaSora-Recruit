@@ -2,12 +2,24 @@
 
 本文件记录模拟器代码版本与外部资产包的兼容性变更。
 
-## [Unreleased]
+## [1.1.0] - 2026-12-27
 
 ### 代码更新
-- 在 `package.json` 中增加 `version` 与 `assetsSchemaVersion` 声明。
-- 新增 `assets/manifest.json` 结构版本校验（`server.mjs` 与 `tools/build_web.py` 在检测到不兼容资产包时给出提示）。
-- 新增发布前校验脚本 `tools/check_repo.py`（`npm run check`）与归档打包脚本 `tools/package_release.py`（`npm run release:pack`）。
+- **完整概率调节与保底控制**：
+  - 在「全局记录 → 概率调节」中覆盖旅人限时、秘纹限时、旅人常驻与秘纹常驻四个保底组，支持按组独立持久化（`recruit.rates.<StorageId>`，兼容迁移旧版 `recruit.upRate.<StorageId>`）。
+  - 支持独立调整 5★ 基础概率（0%–100%）、5★ UP 占比（限定池，0%–100%）、4★ 基础概率（0%–100%，当 5★ + 4★ > 100% 时自动收紧）与 4★ UP 占比（限定池，0%–100%，非 UP 4★ 奖池按原权重比例缩放）。
+  - 支持自定义 5★ 硬保底与 UP 5★ 保底抽数上限（界面范围 1–500 抽），并提供「关闭保底」开关（关闭后同时停用 5★ 硬保底、UP 保底与 10 连 4★ 保底，不影响累计招募奖励；重新开启后自动恢复当前计数）。
+  - 招募主页保底提示、卡池详情概率展示、保底详情与全局记录总览均实时同步自定义概率、自定义保底上限与关闭保底状态，并支持单组恢复默认与一键全部恢复默认。
+- **顶部更新说明弹窗**：
+  - 主页顶部声音与全屏按钮旁新增同风格叹号图标按钮，点击弹出更新说明弹窗（数据源独立存放于 `public/changenote.js` 并接入静态打包流程）。
+  - 仅在存在更新说明且当前版本未读时于图标右上角显示红点提示，点击阅读后自动记录已读版本（`stella_changelog_seen_version`）并支持多标签页同步。
+- **界面与细节优化**：
+  - 在首次进入与全局记录的「非官方同人模拟器声明」下方新增无边框、居中排布的 B 站主页与 GitHub 开源仓库快捷图标入口。
+  - 移除全局记录总览 4 个 KPI 统计卡片（全局总招募次数等）的底部彩色高亮边线。
+- **工程与发布校验**：
+  - 在 `package.json` 中增加 `version` 与 `assetsSchemaVersion` 声明。
+  - 新增 `assets/manifest.json` 结构版本校验（`server.mjs` 与 `tools/build_web.py` 在检测到不兼容资产包时给出提示）。
+  - 新增发布前校验脚本 `tools/check_repo.py`（`npm run check`）与归档打包脚本 `tools/package_release.py`（`npm run release:pack`）。
 
 ### 资产包状态
 - **兼容 `v1.0.0` 资产包**（`schemaVersion=1`），老用户无需重新下载完整资产包。

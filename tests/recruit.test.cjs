@@ -444,3 +444,112 @@ test("UP 基础概率为零时，连续抽取直到当期保底并重置计数",
     }
   }
 });
+
+test("高优先级对象配置：5★与4★基础概率、UP占比与常驻池", () => {
+  for (const id of [10161, 20161, 1, 2]) {
+    const p = pool(id);
+    const base = engine.defaultRates(p);
+    assert.deepEqual(engine.probabilities(p, base), engine.probabilities(p));
+    assert.deepEqual(engine.draw(engine.newState(), p, 10, seeded(23), 0, base),
+                     engine.draw(engine.newState(), p, 10, seeded(23), 0));
+
+    // 5★ + 4★ > 100% 时自动收敛，概率总和恒为 100%
+    const clamped = engine.probabilities(p, {highRate: 9500, fourRate: 1200});
+    const sum = [...clamped.values()].reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(sum - 100) < 1e-8);
+    const fiveSum = [...clamped.entries()].filter(([k]) => data.items[k].star === 5).reduce((a, [, v]) => a + v, 0);
+    const fourSum = [...clamped.entries()].filter(([k]) => data.items[k].star === 4).reduce((a, [, v]) => a + v, 0);
+    assert.ok(Math.abs(fiveSum - 95) < 1e-8);
+    assert.ok(Math.abs(fourSum - 5) < 1e-8);
+
+    // 100% 五星测试（含常驻池）
+    const tenFive = engine.draw(engine.newState(), p, 10, seeded(41), 0, {highRate: 10000}).cards;
+    assert.ok(tenFive.every(c => data.items[c.item].star === 5));
+  }
+
+  // 限时池：拆分的 5★ UP 占比与 4★ UP 占比
+  for (const id of [10161, 20161]) {
+    const p = pool(id);
+    const fiveUpIds = engine.packageItems(p.ATypeUpPkg);
+    const fourUpIds = engine.packageItems(p.BTypeUpPkg);
+
+    // 保持 2% 出金但 100% 不歪
+    const noLose = engine.probabilities(p, {highRate: 200, upProb: 10000});
+    assert.ok(Math.abs([...noLose.values()].reduce((a, b) => a + b, 0) - 100) < 1e-8);
+    assert.ok(Math.abs(fiveUpIds.reduce((n, k) => n + noLose.get(k), 0) - 2) < 1e-8);
+
+    // 4★ 100% 且 4★ UP 占比 100% / 0%
+    for (const fourUpProb of [0, 5000, 10000]) {
+      const probs = engine.probabilities(p, {highRate: 0, fourRate: 10000, fourUpProb});
+      assert.ok(Math.abs([...probs.values()].reduce((a, b) => a + b, 0) - 100) < 1e-8);
+      for (const v of probs.values()) assert.ok(v >= 0);
+      assert.ok(Math.abs(fourUpIds.reduce((n, k) => n + probs.get(k), 0) - fourUpProb / 100) < 1e-8);
+    }
+    const allFourUp = engine.draw(engine.newState(), p, 10, seeded(77), 0,
+        {highRate: 0, fourRate: 10000, fourUpProb: 10000}).cards;
+    assert.ok(allFourUp.every(c => fourUpIds.includes(c.item)));
+  }
+});
+
+test("自定义保底抽数上限与关闭保底模式", () => {
+  // 限时池自定义 5★ 硬保底 10 抽、UP 必得 20 抽
+  const limited = pool(10161);
+  const upIds = engine.packageItems(limited.ATypeUpPkg);
+  const s1 = engine.newState();
+  const cfg1 = {highRate: 0, upProb: 0, highPity: 10, upPity: 20};
+  for (let n = 1; n <= 20; n++) {
+    const item = engine.draw(s1, limited, 1, () => 0.99, 0, cfg1).cards[0].item;
+    if (n === 10) {
+      assert.equal(data.items[item].star, 5);
+      assert.ok(!upIds.includes(item));
+    } else if (n === 20) {
+      assert.ok(upIds.includes(item));
+    } else {
+      assert.notEqual(data.items[item].star, 5);
+    }
+  }
+
+  // 常驻池自定义 5★ 硬保底 15 抽，且高于原表 160 抽（如 200 抽）不报错
+  const std = pool(1);
+  const sStd = engine.newState();
+  for (let n = 1; n < 15; n++) {
+    assert.notEqual(data.items[engine.draw(sStd, std, 1, () => 0.99, 0, {highRate: 0, highPity: 15}).cards[0].item].star, 5);
+  }
+  assert.equal(data.items[engine.draw(sStd, std, 1, () => 0.99, 0, {highRate: 0, highPity: 15}).cards[0].item].star, 5);
+
+  const sLong = engine.newState();
+  for (let n = 1; n < 200; n++) {
+    assert.notEqual(data.items[engine.draw(sLong, std, 1, () => 0.99, 0, {highRate: 0, highPity: 200}).cards[0].item].star, 5);
+  }
+  assert.equal(data.items[engine.draw(sLong, std, 1, () => 0.99, 0, {highRate: 0, highPity: 200}).cards[0].item].star, 5);
+
+  // 关闭保底：5★、UP、10 抽 4★ 保底均不触发，且重新开启保底后不越界报错
+  const sNoPity = engine.newState();
+  const noPityCfg = {highRate: 0, fourRate: 0, pityDisabled: true};
+  for (let i = 0; i < 25; i++) {
+    const cards = engine.draw(sNoPity, limited, 10, seeded(100 + i), 0, noPityCfg).cards;
+    assert.ok(cards.every(c => data.items[c.item].star === 3));
+  }
+  assert.equal(sNoPity.groups[limited.StorageId].sinceHigh, 250);
+  assert.equal(sNoPity.groups[limited.StorageId].sinceTarget, 250);
+  assert.equal(sNoPity.groups[limited.StorageId].sinceFour, 250);
+  // 重新开启保底后下一抽立即触发保底且不抛错
+  const recovered = engine.draw(sNoPity, limited, 1, () => 0.99, 0, {highRate: 0}).cards[0].item;
+  assert.ok(upIds.includes(recovered));
+  assert.equal(sNoPity.groups[limited.StorageId].sinceHigh, 0);
+  assert.equal(sNoPity.groups[limited.StorageId].sinceTarget, 0);
+
+  // 关闭保底超出原表后切回旧版数值配置也不抛错，触发超期保底
+  const sLegacy = engine.newState();
+  for (let i = 0; i < 17; i++) {
+    engine.draw(sLegacy, limited, 10, () => 0.99, 0, {highRate: 0, fourRate: 0, pityDisabled: true});
+  }
+  const legacyRecovered = engine.draw(sLegacy, limited, 1, () => 0.99, 0, 500).cards[0].item;
+  assert.ok(upIds.includes(legacyRecovered));
+  assert.equal(sLegacy.groups[limited.StorageId].sinceTarget, 0);
+
+  // 非布尔值 pityDisabled（如字符串 "false"）与超界保底值被严格过滤
+  const sanitized = engine.resolveRates(limited, {pityDisabled: "false", highPity: engine.MAX_PITY + 1});
+  assert.equal(sanitized.pityDisabled, false);
+  assert.equal(sanitized.highPity, engine.defaultRates(limited).highPity);
+});

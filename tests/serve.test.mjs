@@ -44,6 +44,9 @@ test("默认入口、HEAD 及缺失资源", async () => {
   assert.match(html, /招募主页/);
   assert.match(html, /<title>星塔旅人招募模拟器<\/title>/);
   assert.match(html, /https:\/\/space\.bilibili\.com\/97214684/);
+  assert.match(html, /https:\/\/github\.com\/Procyon-3\/StellaSora-Recruit/);
+  assert.match(html, /id="changelogSwitch"/);
+  assert.equal((await request("/changenote.js", "GET")).status, 200);
   assert.equal((await request("/style.css", "HEAD")).body.length, 0);
   assert.equal((await request("/missing.mp4", "GET")).status, 404);
   assert.equal((await request("/assets/data/catalog.js", "GET")).status, 404);

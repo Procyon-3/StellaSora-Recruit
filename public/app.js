@@ -1,23 +1,54 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const catalog = RECRUIT;
-const rateKey = pool => "recruit.upRate." + pool.StorageId;
+const rateKey = pool => "recruit.rates." + pool.StorageId;
+const legacyRateKey = pool => "recruit.upRate." + pool.StorageId;
 const unsavedRates = new Map();
+function sanitizeRateConfig(pool, raw) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const base = Recruitment.defaultRates(pool);
+  const resolved = Recruitment.resolveRates(pool, raw);
+  if (!resolved.isCustom) return undefined;
+  const out = {};
+  if (resolved.highRate !== base.highRate) out.highRate = resolved.highRate;
+  if (base.upProb !== null && resolved.upProb !== base.upProb) out.upProb = resolved.upProb;
+  if (resolved.fourRate !== base.fourRate) out.fourRate = resolved.fourRate;
+  if (base.fourUpProb !== null && resolved.fourUpProb !== base.fourUpProb) out.fourUpProb = resolved.fourUpProb;
+  if (resolved.highPity !== base.highPity) out.highPity = resolved.highPity;
+  if (base.upPity !== null && resolved.upPity !== base.upPity) out.upPity = resolved.upPity;
+  if (resolved.pityDisabled) out.pityDisabled = true;
+  return Object.keys(out).length ? out : undefined;
+}
 function customRate(pool) {
-  if (!pool.ATypeUpPkg) return;
   if (unsavedRates.has(pool.StorageId)) return unsavedRates.get(pool.StorageId);
   try {
-    const rate = JSON.parse(localStorage.getItem(rateKey(pool)));
-    if (Number.isInteger(rate) && rate >= 0 && rate <= 10000 && rate !== Recruitment.baseUpRate(pool))
-      return rate;
+    const raw = localStorage.getItem(rateKey(pool));
+    if (raw != null) return sanitizeRateConfig(pool, JSON.parse(raw));
+    if (pool.ATypeUpPkg) {
+      const legacy = JSON.parse(localStorage.getItem(legacyRateKey(pool)));
+      if (Number.isInteger(legacy) && legacy >= 0 && legacy <= 10000 && legacy !== Recruitment.baseUpRate(pool)) {
+        const storage = catalog.storage[pool.StorageId];
+        const baseHigh = catalog.curves[storage.ATypeGroup][0];
+        const baseUp = storage.ATypeUpProb || 0;
+        const scale = (10000 - legacy) / (10000 - baseHigh * baseUp / 10000);
+        const high = legacy + baseHigh * (1 - baseUp / 10000) * scale;
+        return sanitizeRateConfig(pool, {
+          highRate: Math.round(high),
+          upProb: high ? Math.round(legacy * 10000 / high) : 0,
+          fourRate: Math.round(storage.BTypeProb * scale)
+        });
+      }
+    }
   } catch {}
 }
-function setRate(pool, rate) {
-  const value = rate === Recruitment.baseUpRate(pool) ? undefined : rate;
+function setRate(pool, config) {
+  const value = sanitizeRateConfig(pool, config);
   try {
     if (value === undefined) localStorage.removeItem(rateKey(pool));
-    else localStorage.setItem(rateKey(pool), String(value));
+    else localStorage.setItem(rateKey(pool), JSON.stringify(value));
+    try { localStorage.removeItem(legacyRateKey(pool)); } catch {}
     unsavedRates.delete(pool.StorageId);
+    channel?.postMessage("rates");
     return true;
   } catch {
     unsavedRates.set(pool.StorageId, value);
@@ -178,13 +209,25 @@ const SIMULATOR_NOTICE = {
       linkUrl: "https://space.bilibili.com/97214684",
       after: " 第一时间下架。"
     }
+  ],
+  links: [
+    {
+      id: "bilibili",
+      label: "B站主页",
+      url: "https://space.bilibili.com/97214684"
+    },
+    {
+      id: "github",
+      label: "GitHub 开源项目",
+      url: "https://github.com/Procyon-3/StellaSora-Recruit"
+    }
   ]
 };
 function unlockAudio(event) {
   if (interacted) return;
   interacted = true;
   RecruitAudio.activate({bgm: bgmEnabled, sfx: sfxEnabled});
-  if (mode === "home" && !event.target.closest(".tab,.pull,#audioSwitch,#recordsAudioSwitch,#audioMenu,#fullscreenSwitch,#recordsBtn,#landscapeHint,#welcomeNotice")) cue(pool.Voice);
+  if (mode === "home" && !event.target.closest(".tab,.pull,#audioSwitch,#recordsAudioSwitch,#audioMenu,#fullscreenSwitch,#changelogSwitch,#recordsBtn,#landscapeHint,#welcomeNotice,#changelogModal")) cue(pool.Voice);
 }
 document.addEventListener("pointerdown", unlockAudio, {once: true});
 document.addEventListener("keydown", unlockAudio, {once: true});
@@ -318,6 +361,158 @@ audioState();
       }
     }, true);
   }
+  const changelogBtn = $("changelogSwitch");
+  const changelogModal = $("changelogModal");
+  const changelogBody = $("changelogBody");
+  const changelogClose = $("closeChangelogModal");
+  const changelogAccept = $("changelogModalAccept");
+  if (changelogBtn && changelogModal && changelogBody) {
+    const CHANGELOG_SEEN_KEY = "stella_changelog_seen_version";
+    const TYPE_LABELS = {feat: "新增", opt: "优化", fix: "修复", pool: "卡池"};
+    const entries = (Array.isArray(globalThis.RECRUIT_CHANGENOTE) ? globalThis.RECRUIT_CHANGENOTE : [])
+        .map(entry => {
+          if (!entry || typeof entry !== "object") return null;
+          const version = typeof entry.version === "string" ? entry.version.trim() : "";
+          if (!version || !Array.isArray(entry.items)) return null;
+          const items = entry.items.map(item => {
+            if (typeof item === "string") {
+              const text = item.trim();
+              return text ? {type: "feat", text} : null;
+            }
+            if (!item || typeof item !== "object") return null;
+            const text = typeof item.text === "string" ? item.text.trim() : "";
+            if (!text) return null;
+            const type = typeof item.type === "string" && TYPE_LABELS[item.type] ? item.type : "feat";
+            return {type, text};
+          }).filter(Boolean);
+          if (!items.length) return null;
+          const date = typeof entry.date === "string" ? entry.date.trim() : "";
+          return {version, date, items};
+        })
+        .filter(Boolean);
+    const latestVersion = entries.length ? entries[0].version : "";
+    let rendered = false;
+    const renderChangelog = () => {
+      if (rendered) return;
+      changelogBody.textContent = "";
+      if (!entries.length) {
+        const empty = document.createElement("p");
+        empty.className = "changelog-empty";
+        empty.textContent = "暂无更新日志";
+        changelogBody.append(empty);
+        rendered = true;
+        return;
+      }
+      entries.forEach(entry => {
+        const card = document.createElement("article");
+        card.className = "changelog-entry";
+        const head = document.createElement("div");
+        head.className = "changelog-entry-head";
+        const verWrap = document.createElement("div");
+        verWrap.className = "changelog-ver-wrap";
+        const ver = document.createElement("span");
+        ver.className = "changelog-ver";
+        ver.textContent = entry.version;
+        verWrap.append(ver);
+        head.append(verWrap);
+        if (entry.date) {
+          const date = document.createElement("span");
+          date.className = "changelog-date";
+          date.textContent = entry.date;
+          head.append(date);
+        }
+        const ul = document.createElement("ul");
+        ul.className = "changelog-items";
+        for (const item of entry.items) {
+          const li = document.createElement("li");
+          const badge = document.createElement("span");
+          badge.className = "changelog-badge is-" + item.type;
+          badge.textContent = TYPE_LABELS[item.type];
+          const text = document.createElement("span");
+          text.textContent = item.text;
+          li.append(badge, text);
+          ul.append(li);
+        }
+        card.append(head, ul);
+        changelogBody.append(card);
+      });
+      rendered = true;
+    };
+    const syncChangelogBadge = () => {
+      let seenVersion = "";
+      try { seenVersion = localStorage.getItem(CHANGELOG_SEEN_KEY) || ""; } catch {}
+      const unread = Boolean(latestVersion && seenVersion !== latestVersion);
+      changelogBtn.classList.toggle("has-unread", unread);
+      const label = unread ? "更新日志（有新内容）" : "更新日志";
+      changelogBtn.setAttribute("aria-label", label);
+      changelogBtn.title = label;
+    };
+    const markChangelogSeen = () => {
+      if (!latestVersion) return;
+      try { localStorage.setItem(CHANGELOG_SEEN_KEY, latestVersion); } catch {}
+      syncChangelogBadge();
+    };
+    const setBackgroundInert = inert => {
+      const home = $("home");
+      if (home) home.inert = inert;
+    };
+    const focusables = () => [...changelogModal.querySelectorAll(
+        'button:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])')].filter(el => !el.hidden);
+    const openChangelog = () => {
+      closeAudioMenu(false);
+      renderChangelog();
+      markChangelogSeen();
+      changelogModal.hidden = false;
+      setBackgroundInert(true);
+      changelogBtn.setAttribute("aria-expanded", "true");
+      (changelogAccept || changelogClose)?.focus({preventScroll: true});
+      interacted = true;
+      RecruitAudio.activate({bgm: bgmEnabled, sfx: sfxEnabled});
+      cue("ui_recuit_gacha_click");
+    };
+    const closeChangelog = (withAudio = false, restoreFocus = false) => {
+      if (changelogModal.hidden) return;
+      changelogModal.hidden = true;
+      setBackgroundInert(false);
+      changelogBtn.setAttribute("aria-expanded", "false");
+      if (withAudio) cue("ui_recuit_gacha_click");
+      if (restoreFocus && changelogBtn.isConnected) changelogBtn.focus({preventScroll: true});
+    };
+    syncChangelogBadge();
+    changelogBtn.onclick = openChangelog;
+    if (changelogAccept) changelogAccept.onclick = () => closeChangelog(true, true);
+    if (changelogClose) changelogClose.onclick = () => closeChangelog(true, true);
+    changelogModal.onclick = event => { if (event.target === changelogModal) closeChangelog(true, true); };
+    document.addEventListener("keydown", event => {
+      if (changelogModal.hidden) return;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closeChangelog(true, true);
+        return;
+      }
+      if (event.key === "Tab") {
+        const list = focusables();
+        if (!list.length) {
+          event.preventDefault();
+          return;
+        }
+        const first = list[0], last = list[list.length - 1];
+        if (!changelogModal.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus({preventScroll: true});
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus({preventScroll: true});
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus({preventScroll: true});
+        }
+      }
+    }, true);
+    window.addEventListener("storage", event => {
+      if (event.key === CHANGELOG_SEEN_KEY) syncChangelogBadge();
+    });
+  }
 }
 let noticeTimer;
 function inform(message) {
@@ -392,14 +587,19 @@ async function refresh(synced = false) {
 function updateProgress() {
   const group = player.groups[pool.StorageId] || Recruitment.groupState();
   const progress = player.pools[pool.Id] || Recruitment.poolState();
-  const storage = catalog.storage[pool.StorageId];
+  const cfg = Recruitment.resolveRates(pool, customRate(pool));
   const disc = Recruitment.discPool(pool);
-  const remaining = pool.ATypeUpPkg ? storage.AUpGuaranteeTimes - group.sinceTarget :
-                                      pool.ATypeGuaranteeTimes - group.sinceHigh;
-  $("pity").replaceChildren(
-      "剩余 ", element("em", remaining),
-      " 次招募必得" + (pool.ATypeUpPkg ? "当期" : "5星") + (disc ? "秘纹" : "旅人"));
-  $("detailBtn").textContent = customRate(pool) == null ? "卡池详情" : "自定义概率";
+  if (cfg.pityDisabled) {
+    $("pity").replaceChildren("保底已关闭（纯随机招募）");
+  } else {
+    const cap = pool.ATypeUpPkg ? cfg.upPity : cfg.highPity;
+    const since = pool.ATypeUpPkg ? group.sinceTarget : group.sinceHigh;
+    const remaining = Math.max(1, cap - since);
+    $("pity").replaceChildren(
+        "剩余 ", element("em", remaining),
+        " 次招募必得" + (pool.ATypeUpPkg ? "当期" : "5星") + (disc ? "秘纹" : "旅人"));
+  }
+  $("detailBtn").textContent = cfg.isCustom ? "自定义概率" : "卡池详情";
   CoverInfo.updateProgress(pool, progress);
 }
 function pick(next) {
@@ -582,9 +782,16 @@ function detail() {
   if (pool.ExtraGiveItemID) values.push(catalog.items[pool.ExtraGiveItemID].name);
   const body = $("panelBody");
   panel("卡池详情", "detail", () => probability(1), "概率详情");
-  const rate = customRate(pool);
-  if (rate != null)
-    body.append(element("h3", "当前 UP 五星基础概率 " + rate / 100 + "% · 以下为原始卡池说明"));
+  const cfg = Recruitment.resolveRates(pool, customRate(pool));
+  if (cfg.isCustom) {
+    const parts = ["5★ " + cfg.highRate / 100 + "%"];
+    if (pool.ATypeUpPkg) parts.push("5★ UP 占比 " + cfg.upProb / 100 + "%");
+    parts.push("4★ " + cfg.fourRate / 100 + "%");
+    if (pool.BTypeUpPkg) parts.push("4★ UP 占比 " + cfg.fourUpProb / 100 + "%");
+    parts.push(cfg.pityDisabled ? "保底已关闭" :
+        "5★ 保底 " + cfg.highPity + " 抽" + (pool.ATypeUpPkg ? " / UP 保底 " + cfg.upPity + " 抽" : ""));
+    body.append(element("h3", "当前自定义设置（" + parts.join(" · ") + "）· 以下为原始卡池说明"));
+  }
   if (featured(pool).length) {
     body.append(element("h3", type.Title4));
     for (const [heading, pack] of [[type.Desc4, pool.ATypeUpPkg], ["往期限定（占五星概率的 10%）", pool.AHistoryUpTypePKg], [type.Desc5, pool.BTypeUpPkg]]) {
@@ -664,12 +871,31 @@ function guarantee() {
   const type = catalog.types[pool.GachaType];
   const p = element("p"), intro = element("h3"), remaining = element("h4");
   const group = player.groups[pool.StorageId] || Recruitment.groupState();
-  const left = pool.ATypeUpPkg ? catalog.storage[pool.StorageId].AUpGuaranteeTimes - group.sinceTarget :
-                                 pool.ATypeGuaranteeTimes - group.sinceHigh;
+  const base = Recruitment.defaultRates(pool);
+  const cfg = Recruitment.resolveRates(pool, customRate(pool));
+  const customPity = cfg.highPity !== base.highPity || (base.upPity !== null && cfg.upPity !== base.upPity);
   intro.append(rich(type.Desc9, [pool.Name]));
-  remaining.append(rich(type.Desc10, [left]));
-  p.append(rich(bannerType(pool).Desc11, [pool.Name, ...featured(pool).map(id => catalog.items[id].name)]));
-  $("panelBody").append(intro, remaining, itemGrid(pkg(pool.ATypeUpPkg || pool.ATypePkg)), p);
+  const bodyNodes = [intro, remaining, itemGrid(pkg(pool.ATypeUpPkg || pool.ATypePkg))];
+  if (cfg.pityDisabled) {
+    remaining.textContent = "当前保底已关闭（纯随机模式，不触发五星、当期 UP 与十抽四星保底）";
+    p.textContent = "当前保底已关闭，不会触发 5★ 硬保底、当期 UP 必得或十抽 4★ 保底，累计招募奖励不受影响。";
+    bodyNodes.push(p);
+  } else {
+    const cap = pool.ATypeUpPkg ? cfg.upPity : cfg.highPity;
+    const since = pool.ATypeUpPkg ? group.sinceTarget : group.sinceHigh;
+    const left = Math.max(1, cap - since);
+    remaining.append(rich(type.Desc10, [left]));
+    if (customPity) {
+      const note = element("p");
+      note.textContent = pool.ATypeUpPkg
+          ? "当前已启用自定义保底：5★ 硬保底 " + cfg.highPity + " 抽 / 当期 UP 保底 " + cfg.upPity + " 抽。以下为原始规则说明："
+          : "当前已启用自定义保底：5★ 硬保底 " + cfg.highPity + " 抽。以下为原始规则说明：";
+      bodyNodes.push(note);
+    }
+    p.append(rich(bannerType(pool).Desc11, [pool.Name, ...featured(pool).map(id => catalog.items[id].name)]));
+    bodyNodes.push(p);
+  }
+  $("panelBody").append(...bodyNodes);
   if (pool.GuaranteeTimes)
     $("panelBody").append(button("累计招募奖励", rewards, "light-button"));
 }
@@ -1569,7 +1795,7 @@ document.addEventListener("keydown", e => {
     advance();
 });
 async function begin(count) {
-  if (busy || mode !== "home" || $("panel").open)
+  if (busy || mode !== "home" || $("panel").open || ($("changelogModal") && !$("changelogModal").hidden))
     return;
   if ($("welcomeNotice") && !$("welcomeNotice").hidden) $("welcomeNotice").hidden = true;
   busy = true;
